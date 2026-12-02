@@ -287,11 +287,15 @@ def validate_space_geometry_type_identifier(ids):
 def validate_obj_per_dim_geometry_content(ids):
     """Validate that if the geometry_content is filled, its values match
     the reference ggd_geometry_content_identifier."""
+    gc_id = identifiers.ggd_geometry_content_identifier
     for grid_ggd in get_defined_grids(ids):
         for space in grid_ggd.space:
             for dim, obj_per_dim in enumerate(space.objects_per_dimension):
                 geometry_content = obj_per_dim.geometry_content.index
-                if geometry_content.has_value and geometry_content != 0:
+                if (
+                    geometry_content.has_value
+                    and geometry_content != gc_id.unspecified.index
+                ):
                     # When the geometry content is filled, they should adhere to
                     # the indices provided in the ggd_geometry_content_identifier.
                     # These determine what information is stored in the geometry nodes.
@@ -299,18 +303,26 @@ def validate_obj_per_dim_geometry_content(ids):
                     # more detail in validate_obj_per_dim_geometry_length()
                     if dim == 0:
                         assert int(geometry_content) in {
-                            1,
-                            11,
-                        }, "0D geometry_content must be either 1, or 11"
+                            gc_id.node_coordinates.index,
+                            gc_id.node_coordinates_connection.index,
+                        }, (
+                            f"0D geometry_content must be either "
+                            f"{gc_id.node_coordinates.name} or "
+                            f"{gc_id.node_coordinates_connection.name}"
+                        )
                     elif dim == 1:
                         assert (
-                            int(geometry_content) == 21
-                        ), "1D geometry_content must be 21"
+                            geometry_content == gc_id.edge_areas.index
+                        ), f"1D geometry_content must be {gc_id.edge_areas.name}"
                     elif dim == 2:
                         assert int(geometry_content) in {
-                            31,
-                            32,
-                        }, "2D geometry_content must be either 31, or 32"
+                            gc_id.face_indices_volume.index,
+                            gc_id.face_indices_volume_connection.index,
+                        }, (
+                            f"2D geometry_content must be either "
+                            f"{gc_id.face_indices_volume.name} or "
+                            f"{gc_id.face_indices_volume_connection.name}"
+                        )
                     else:
                         assert False, (
                             "geometry_content undefined for "
@@ -322,38 +334,46 @@ def validate_obj_per_dim_geometry_content(ids):
 def validate_obj_per_dim_geometry_size(ids):
     """Validate that the geometry of the objects have the correct length, according to
     its geometry_content."""
+    gc_id = identifiers.ggd_geometry_content_identifier
     for grid_ggd in get_defined_grids(ids):
         for space in grid_ggd.space:
             for dim, obj_per_dim in enumerate(space.objects_per_dimension):
                 geometry_content = obj_per_dim.geometry_content
                 for obj in obj_per_dim.object:
                     geometry = obj.geometry
-                    if geometry_content.has_value and geometry_content != 0:
-                        if geometry_content == 1:
+                    if (
+                        geometry_content.has_value
+                        and geometry_content != gc_id.unspecified.index
+                    ):
+                        if geometry_content == gc_id.node_coordinates.index:
                             # only contains the node coordinates
                             assert len(geometry) == len(space.coordinates_type), (
                                 "geometry length must be equal to number of "
                                 "coordinate types for node_coordinates"
                             )
-                        elif geometry_content == 11:
+                        elif (
+                            geometry_content == gc_id.node_coordinates_connection.index
+                        ):
                             # contains the node coordinates, connection length and
                             # distance in poloidal plane
                             assert len(geometry) == len(space.coordinates_type) + 2, (
                                 "geometry length must be equal to number of "
                                 "coordinate types + 2 for node_coordinates_connection"
                             )
-                        elif geometry_content == 21:
+                        elif geometry_content == gc_id.edge_areas.index:
                             # contains 3 surface areas
                             assert (
                                 len(geometry) == 3
                             ), "geometry length must be 3 for edge_areas"
-                        elif geometry_content == 31:
+                        elif geometry_content == gc_id.face_indices_volume.index:
                             # contains coordinate indices (ix, iy) and volume
                             # after extension
                             assert (
                                 len(geometry) == 3
                             ), "geometry length must be 3 for face_indices_volume"
-                        elif geometry_content == 32:
+                        elif geometry_content == (
+                            gc_id.face_indices_volume_connection.index
+                        ):
                             # contains coordinate indices (ix, iy), volume after
                             # extension, connection length, and distance
                             # in the poloidal plane
@@ -542,6 +562,7 @@ def validate_ggd_arrays(ids):
     definition, which occurs for the ggd subsets named 'nodes', 'edges', 'cells' and
     'volumes' in the reference identifier, the elements can be left empty.
     """
+    subset_id = identifiers.ggd_subset_identifier
     scalar_arrays, vector_arrays = get_filled_ggd_arrays(ids)
 
     for array in scalar_arrays + vector_arrays:
@@ -571,9 +592,14 @@ def validate_ggd_arrays(ids):
             grid_subset = find_structure_by_index(
                 [matching_grid_ggd.grid_subset], grid_subset_index
             )
-            # For the grid subsets 'nodes', 'edges', 'cells' and 'volumes' which have
-            # indices 1, 2, 5, 43 respectively, elements may be empty
-            if grid_subset is None or grid_subset.identifier.index in [1, 2, 5, 43]:
+            # For the grid subsets 'nodes', 'edges', 'cells' and 'volumes',
+            # elements may be empty
+            if grid_subset is None or grid_subset.identifier.index in {
+                subset_id.nodes.index,
+                subset_id.edges.index,
+                subset_id.cells.index,
+                subset_id.volumes.index,
+            }:
                 continue
 
             for quantity in sub_array.iter_nonempty_():
