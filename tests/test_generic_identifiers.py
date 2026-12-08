@@ -80,24 +80,6 @@ def test_identifier_name_older_dd(tmp_path):
     assert _validate_sources(tmp_path, rule, [(1, "unknown")], LATEST) == [False]
 
 
-@pytest.mark.parametrize(
-    "version, ids_name, path, index, name",
-    [
-        # Index 1 was a toroidal flux loop up to DD 3.42, "poloidal_flux" since 4.0
-        ("3.42.0", "magnetics", "flux_loop[0]/type", 1, "toroidal"),
-        # Index 200 was "nodes_combining_spaces" in DD 3.39, now "4d_hypervolumes"
-        (
-            "3.39.0",
-            "edge_profiles",
-            "grid_ggd[0]/grid_subset[0]/identifier",
-            200,
-            "nodes_combining_spaces",
-        ),
-    ],
-)
-
-
-
 def test_identifier_index_checked_for_older_dd(tmp_path):
     rule = "validate_identifier_index"
     assert _validate_sources(tmp_path, rule, [(99, None)], "3.40.1") == [False]
