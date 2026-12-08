@@ -1,5 +1,5 @@
 """Identifier index/name checks against imas-python's bundled DD enumerations.
-Negative (private) indices and names unknown to the bundled enumeration are skipped."""
+Negative (private) and unknown indices are skipped by the name checks."""
 
 from pathlib import Path
 
@@ -17,16 +17,6 @@ def _metadata_identifier_enum(metadata):
         if name in imas.identifiers.identifiers:
             return imas.identifiers[name]
         return None
-
-
-def _unknown_name(identifier_enum, name):
-    """Whether ``name`` is no name or alias of the enumeration, ignoring case
-    (it may be valid in the data's own DD version)."""
-    value = str(getattr(name, "value", name)).casefold()
-    return all(
-        value not in (n.casefold() for n in (m.name, *m.aliases))
-        for m in identifier_enum
-    )
 
 
 def _identifier_enum(index):
@@ -50,7 +40,7 @@ def validate_identifier_index(ids):
 @validator("*")
 def validate_identifier_name(ids):
     """Validate that identifier names match the name or an alias of their index.
-    Names unknown to the bundled enumeration are skipped."""
+    Skipped for negative (private) indices and indices not in the enumeration."""
     for index in Select(ids, "(^|/)index$", has_value=True):
         identifier_enum = _identifier_enum(index)
         if identifier_enum is None:
@@ -60,8 +50,6 @@ def validate_identifier_name(ids):
             continue
         member = next((m for m in identifier_enum if index == m.index), None)
         if member is None:  # Reported by validate_identifier_index
-            continue
-        if _unknown_name(identifier_enum, name._obj):
             continue
         assert np.logical_and(
             index == member.index, np.isin(name, [member.name, *member.aliases])
@@ -105,7 +93,7 @@ def validate_identifier_indices(ids):
 @validator("*")
 def validate_identifier_names(ids):
     """Validate that plural names match the name or an alias of their indices.
-    A length-1 array applies to all elements; unknown names are skipped."""
+    A length-1 array applies to all elements; private or unknown indices are skipped."""
     for indices in Select(ids, "(^|/)indices$", has_value=True):
         identifier_enum = _plural_identifier_enum(indices)
         if identifier_enum is None:
@@ -126,8 +114,6 @@ def validate_identifier_names(ids):
                 continue
             member = next((m for m in identifier_enum if index == m.index), None)
             if member is None:
-                continue
-            if _unknown_name(identifier_enum, getattr(name, "_obj", name)):
                 continue
             assert np.logical_and(
                 index == member.index, np.isin(name, [member.name, *member.aliases])

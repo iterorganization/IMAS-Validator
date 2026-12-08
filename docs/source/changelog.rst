@@ -50,10 +50,7 @@ New rules
   index. These rules also cover the GGD identifiers, which ``generic/ggd.py`` no
   longer checks against their enumeration. Negative (private) indices are not
   checked. imas-python bundles only the identifier enumerations of its newest DD
-  version, which are used for data of every DD version. Because names can change
-  between DD versions, a name unknown to the bundled enumeration is not reported; a
-  name that the bundled enumeration gives to another index, or that only differs in
-  case, is.
+  version, which are used for data of every DD version.
 
 New features
 ''''''''''''

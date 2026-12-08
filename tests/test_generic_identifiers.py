@@ -54,7 +54,9 @@ def test_identifier_index(tmp_path, identifiers, expected):
         ([(2, "nbi")], [True]),
         ([(1, "nbi")], [False]),  # name of another index
         ([(1, "Total")], [False]),  # names are case sensitive
-        ([(1, "invalid")], []),  # unknown name: may be valid in another DD version
+        ([(1, "invalid")], [False]),  # name unknown to the enumeration
+        ([(6, "fusion")], [True]),
+        ([(6, "Alpha")], [False]),  # not a name of index 6 (only in its description)
         ([(1, None)], []),  # no name: nothing to check
         ([(99, "total")], []),  # unknown index: reported by the index rule
         ([(-1, "total")], []),  # private value: not checked
@@ -73,10 +75,9 @@ def test_identifier_name_older_dd(tmp_path):
     # "nbi" is the bundled name of another index: reported for every DD version
     assert _validate_sources(tmp_path, rule, [(1, "nbi")], "3.40.1") == [False]
     assert _validate_sources(tmp_path, rule, [(1, "nbi")], LATEST) == [False]
-    # A name unknown to the bundled enumeration may be valid in the data's own DD
-    # version (e.g. coordinate_identifier 500 "n_tor" became "n_phi"): not checked
-    assert _validate_sources(tmp_path, rule, [(1, "unknown")], "3.40.1") == []
-    assert _validate_sources(tmp_path, rule, [(1, "unknown")], LATEST) == []
+    # Unknown names are reported for every DD version
+    assert _validate_sources(tmp_path, rule, [(1, "unknown")], "3.40.1") == [False]
+    assert _validate_sources(tmp_path, rule, [(1, "unknown")], LATEST) == [False]
 
 
 @pytest.mark.parametrize(
@@ -94,19 +95,7 @@ def test_identifier_name_older_dd(tmp_path):
         ),
     ],
 )
-def test_identifier_name_of_older_dd_not_reported(version, ids_name, path, index, name):
-    # Valid names of the data's own DD version that the bundled enumeration renamed
-    # without an alias must not be reported
-    ids = imas.IDSFactory(version).new(ids_name)
-    if ids_name == "magnetics":
-        ids.flux_loop.resize(1)
-    else:
-        ids.grid_ggd.resize(1)
-        ids.grid_ggd[0].grid_subset.resize(1)
-    ids[path].index = index
-    ids[path].name = name
-    results = _run_identifier_rules(ids, "generic/identifiers.py")
-    assert [r.success for r in results] == [True]  # index check only
+
 
 
 def test_identifier_index_checked_for_older_dd(tmp_path):
@@ -187,7 +176,7 @@ def test_plural_identifier_indices(wall_identifiers, indices, expected):
         ([20], ["U_235"], [True]),  # real DD alias
         ([20], ["238U"], [False]),  # bundled name of another index
         ([20], ["235u"], [False]),  # names are case sensitive
-        ([20], ["invalid"], []),  # unknown name: may be valid in another DD version
+        ([20], ["invalid"], [False]),  # name unknown to the enumeration
         ([20, 20], ["235U", "238U"], [True, False]),
         ([20, 20], ["235U"], [True, True]),  # singleton name
         ([20], ["235U", "U_235"], [True, True]),  # singleton index
