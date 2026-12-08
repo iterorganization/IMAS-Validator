@@ -26,6 +26,9 @@ New rules
 - :merge:`11`, :merge:`18`, :merge:`28`: ``generic/ggd.py``: consistency of GGD grids
   and quantities (grid and subset identifiers and indices, coordinate types, number of
   elements per subset, time modes) for the IDSs that use GGD.
+- :merge:`41`: ``generic/pf_active.py``: PF coil and power supply limits, when the limits
+  are filled in the IDS. ``iter/pf_active.py``: ITER CS and PF coil current limits
+  (conductor and power supply) for scenario entries that do not carry the limits in IDS.
 
 New features
 ''''''''''''
