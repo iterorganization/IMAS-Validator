@@ -70,6 +70,11 @@ Improvements and bug fixes
   of these IDSs check every ion that has a ``z_ion``, not only when the first
   ion has one.
 - Node coverage is not computed when disabled, also when a rule raises.
+- ``generic/ggd.py:validate_obj_per_dim_geometry_size`` compared the
+  ``geometry_content`` structure instead of its index, so the geometry lengths
+  were never checked. It now checks them. The GGD rules use the named values of
+  ``ggd_geometry_content_identifier`` and ``ggd_subset_identifier`` instead of
+  hardcoded indices.
 - The CLI help explains that options taking several values must come after the
   URIs.
 - ``imas-python`` 2.2.0 or later is required.

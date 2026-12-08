@@ -30,6 +30,30 @@ GGD_PATHS_PER_IDS = {
     "waves": ("coherent_wave/full_wave/grid", ["coherent_wave/full_wave"]),
 }
 
+# Named identifier values used by the rules below
+GEOMETRY_CONTENT = identifiers.ggd_geometry_content_identifier
+# geometry_content values allowed per object dimension (0D, 1D, 2D)
+GEOMETRY_CONTENT_PER_DIMENSION = {
+    0: (
+        GEOMETRY_CONTENT.node_coordinates,
+        GEOMETRY_CONTENT.node_coordinates_connection,
+    ),
+    1: (GEOMETRY_CONTENT.edge_areas,),
+    2: (
+        GEOMETRY_CONTENT.face_indices_volume,
+        GEOMETRY_CONTENT.face_indices_volume_connection,
+    ),
+}
+# Grid subsets that contain all objects of a dimension by definition: their elements
+# may be left empty
+SUBSET = identifiers.ggd_subset_identifier
+IMPLICIT_SUBSET_INDICES = [
+    SUBSET.nodes.index,
+    SUBSET.edges.index,
+    SUBSET.cells.index,
+    SUBSET.volumes.index,
+]
+
 
 # Helper functions
 def has_homogeneous_time(ids):
@@ -291,31 +315,24 @@ def validate_obj_per_dim_geometry_content(ids):
         for space in grid_ggd.space:
             for dim, obj_per_dim in enumerate(space.objects_per_dimension):
                 geometry_content = obj_per_dim.geometry_content.index
-                if geometry_content.has_value and geometry_content != 0:
+                if (
+                    geometry_content.has_value
+                    and geometry_content != GEOMETRY_CONTENT.unspecified.index
+                ):
                     # When the geometry content is filled, they should adhere to
                     # the indices provided in the ggd_geometry_content_identifier.
                     # These determine what information is stored in the geometry nodes.
                     # What each of these geometry content indices mean, is described in
-                    # more detail in validate_obj_per_dim_geometry_length()
-                    if dim == 0:
-                        assert int(geometry_content) in {
-                            1,
-                            11,
-                        }, "0D geometry_content must be either 1, or 11"
-                    elif dim == 1:
-                        assert (
-                            int(geometry_content) == 21
-                        ), "1D geometry_content must be 21"
-                    elif dim == 2:
-                        assert int(geometry_content) in {
-                            31,
-                            32,
-                        }, "2D geometry_content must be either 31, or 32"
-                    else:
-                        assert False, (
-                            "geometry_content undefined for "
-                            "n-dimensional objects with n > 2"
-                        )
+                    # more detail in validate_obj_per_dim_geometry_size()
+                    allowed = GEOMETRY_CONTENT_PER_DIMENSION.get(dim)
+                    assert allowed is not None, (
+                        "geometry_content undefined for "
+                        "n-dimensional objects with n > 2"
+                    )
+                    names = ", ".join(member.name for member in allowed)
+                    assert int(geometry_content) in [
+                        member.index for member in allowed
+                    ], f"{dim}D geometry_content must be one of: {names}"
 
 
 @multi_validator(GGD_PATHS_PER_IDS)
@@ -325,35 +342,47 @@ def validate_obj_per_dim_geometry_size(ids):
     for grid_ggd in get_defined_grids(ids):
         for space in grid_ggd.space:
             for dim, obj_per_dim in enumerate(space.objects_per_dimension):
-                geometry_content = obj_per_dim.geometry_content
+                geometry_content = obj_per_dim.geometry_content.index
                 for obj in obj_per_dim.object:
                     geometry = obj.geometry
-                    if geometry_content.has_value and geometry_content != 0:
-                        if geometry_content == 1:
+                    if (
+                        geometry_content.has_value
+                        and geometry_content != GEOMETRY_CONTENT.unspecified.index
+                    ):
+                        if geometry_content == GEOMETRY_CONTENT.node_coordinates.index:
                             # only contains the node coordinates
                             assert len(geometry) == len(space.coordinates_type), (
                                 "geometry length must be equal to number of "
                                 "coordinate types for node_coordinates"
                             )
-                        elif geometry_content == 11:
+                        elif (
+                            geometry_content
+                            == GEOMETRY_CONTENT.node_coordinates_connection.index
+                        ):
                             # contains the node coordinates, connection length and
                             # distance in poloidal plane
                             assert len(geometry) == len(space.coordinates_type) + 2, (
                                 "geometry length must be equal to number of "
                                 "coordinate types + 2 for node_coordinates_connection"
                             )
-                        elif geometry_content == 21:
+                        elif geometry_content == GEOMETRY_CONTENT.edge_areas.index:
                             # contains 3 surface areas
                             assert (
                                 len(geometry) == 3
                             ), "geometry length must be 3 for edge_areas"
-                        elif geometry_content == 31:
+                        elif (
+                            geometry_content
+                            == GEOMETRY_CONTENT.face_indices_volume.index
+                        ):
                             # contains coordinate indices (ix, iy) and volume
                             # after extension
                             assert (
                                 len(geometry) == 3
                             ), "geometry length must be 3 for face_indices_volume"
-                        elif geometry_content == 32:
+                        elif (
+                            geometry_content
+                            == GEOMETRY_CONTENT.face_indices_volume_connection.index
+                        ):
                             # contains coordinate indices (ix, iy), volume after
                             # extension, connection length, and distance
                             # in the poloidal plane
@@ -571,9 +600,12 @@ def validate_ggd_arrays(ids):
             grid_subset = find_structure_by_index(
                 [matching_grid_ggd.grid_subset], grid_subset_index
             )
-            # For the grid subsets 'nodes', 'edges', 'cells' and 'volumes' which have
-            # indices 1, 2, 5, 43 respectively, elements may be empty
-            if grid_subset is None or grid_subset.identifier.index in [1, 2, 5, 43]:
+            # For the grid subsets 'nodes', 'edges', 'cells' and 'volumes', elements
+            # may be empty
+            if (
+                grid_subset is None
+                or grid_subset.identifier.index in IMPLICIT_SUBSET_INDICES
+            ):
                 continue
 
             for quantity in sub_array.iter_nonempty_():
