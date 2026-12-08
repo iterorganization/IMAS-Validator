@@ -32,18 +32,6 @@ GGD_PATHS_PER_IDS = {
 
 # Named identifier values used by the rules below
 GEOMETRY_CONTENT = identifiers.ggd_geometry_content_identifier
-# geometry_content values allowed per object dimension (0D, 1D, 2D)
-GEOMETRY_CONTENT_PER_DIMENSION = {
-    0: (
-        GEOMETRY_CONTENT.node_coordinates,
-        GEOMETRY_CONTENT.node_coordinates_connection,
-    ),
-    1: (GEOMETRY_CONTENT.edge_areas,),
-    2: (
-        GEOMETRY_CONTENT.face_indices_volume,
-        GEOMETRY_CONTENT.face_indices_volume_connection,
-    ),
-}
 # Grid subsets that contain all objects of a dimension by definition: their elements
 # may be left empty
 SUBSET = identifiers.ggd_subset_identifier
@@ -324,15 +312,25 @@ def validate_obj_per_dim_geometry_content(ids):
                     # These determine what information is stored in the geometry nodes.
                     # What each of these geometry content indices mean, is described in
                     # more detail in validate_obj_per_dim_geometry_size()
-                    allowed = GEOMETRY_CONTENT_PER_DIMENSION.get(dim)
-                    assert allowed is not None, (
-                        "geometry_content undefined for "
-                        "n-dimensional objects with n > 2"
-                    )
-                    names = ", ".join(member.name for member in allowed)
-                    assert int(geometry_content) in [
-                        member.index for member in allowed
-                    ], f"{dim}D geometry_content must be one of: {names}"
+                    if dim == 0:
+                        assert int(geometry_content) in {
+                            GEOMETRY_CONTENT.node_coordinates.index,
+                            GEOMETRY_CONTENT.node_coordinates_connection.index,
+                        }, "0D geometry_content must be either 1, or 11"
+                    elif dim == 1:
+                        assert (
+                            int(geometry_content) == GEOMETRY_CONTENT.edge_areas.index
+                        ), "1D geometry_content must be 21"
+                    elif dim == 2:
+                        assert int(geometry_content) in {
+                            GEOMETRY_CONTENT.face_indices_volume.index,
+                            GEOMETRY_CONTENT.face_indices_volume_connection.index,
+                        }, "2D geometry_content must be either 31, or 32"
+                    else:
+                        assert False, (
+                            "geometry_content undefined for "
+                            "n-dimensional objects with n > 2"
+                        )
 
 
 @multi_validator(GGD_PATHS_PER_IDS)

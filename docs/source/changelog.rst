@@ -72,9 +72,7 @@ Improvements and bug fixes
 - Node coverage is not computed when disabled, also when a rule raises.
 - ``generic/ggd.py:validate_obj_per_dim_geometry_size`` compared the
   ``geometry_content`` structure instead of its index, so the geometry lengths
-  were never checked. It now checks them. The GGD rules use the named values of
-  ``ggd_geometry_content_identifier`` and ``ggd_subset_identifier`` instead of
-  hardcoded indices.
+  were never checked.
 - The CLI help explains that options taking several values must come after the
   URIs.
 - ``imas-python`` 2.2.0 or later is required.
