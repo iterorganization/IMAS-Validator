@@ -29,6 +29,10 @@ New rules
 - :merge:`41`: ``generic/pf_active.py``: PF coil and power supply limits, when the limits
   are filled in the IDS. ``iter/pf_active.py``: ITER CS and PF coil current limits
   (conductor and power supply) for scenario entries that do not carry the limits in IDS.
+- :merge:`34`: ``generic/identifiers.py``: identifier indices (singular ``index`` and plural
+  ``indices``) of every IDS must be defined in their Data Dictionary identifier
+  enumeration, and identifier names must match the name or an alias of their
+  index. 
 
 New features
 ''''''''''''
