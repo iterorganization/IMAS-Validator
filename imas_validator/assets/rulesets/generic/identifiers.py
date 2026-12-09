@@ -24,6 +24,14 @@ def _identifier_enum(index):
     return _metadata_identifier_enum(Parent(index)._obj.metadata)
 
 
+def _member(identifier_enum, index):
+    """Member of ``index`` (IMAS-Python lookup, aliases included), or None."""
+    try:
+        return identifier_enum(int(index))
+    except ValueError:
+        return None
+
+
 @validator("*")
 def validate_identifier_index(ids):
     """Validate that identifier indices are defined in their enumeration.
@@ -48,7 +56,7 @@ def validate_identifier_name(ids):
         name = Parent(index).name
         if not name.has_value or index < 0:
             continue
-        member = next((m for m in identifier_enum if index == m.index), None)
+        member = _member(identifier_enum, index)
         if member is None:  # Reported by validate_identifier_index
             continue
         assert np.logical_and(
@@ -112,7 +120,7 @@ def validate_identifier_names(ids):
             name = names[0 if len(names) == 1 else position]
             if index < 0 or not name:
                 continue
-            member = next((m for m in identifier_enum if index == m.index), None)
+            member = _member(identifier_enum, index)
             if member is None:
                 continue
             assert np.logical_and(
