@@ -8,12 +8,29 @@ other profiles_1d quantities follow from these and the flux surfaces:
 - f**2 = f(boundary)**2 + 2 int f_df_dpsi dpsi
 - q = dphi/dpsi (magnitudes; the signs are checked in cocos.py)
 - rho_tor_norm = sqrt(phi / phi(boundary))
-- global_quantities/q_95 and q_axis are q at psi_norm = 0.95 and on axis
 - int j_tor darea = ip
 - profiles_1d/psi lies between psi_axis and psi_boundary
 - psi_axis and psi_boundary are the values of the 2D psi map at the magnetic axis
   and on the boundary outline
 - the volume enclosed by a flux surface is that of the 2D psi map
+
+and the poloidal fluxes that define the plasma boundary. In the Data Dictionary,
+boundary_separatrix (DD3) describes the last closed flux surface (LCFS), whether
+diverted or limited (it has its own type and active limiter point), and the
+selected boundary (boundary/psi, global_quantities/psi_boundary) may be taken
+slightly inside it ("typically 99.x %"):
+
+- boundary/psi equals global_quantities/psi_boundary
+- psi_boundary lies inside or on the LCFS, and boundary/psi_norm is its flux
+  normalised to the LCFS flux (boundary_separatrix/psi in DD3; in DD4, where
+  boundary_separatrix is gone, the LCFS flux is derived from boundary/psi_norm)
+- the 2D psi map equals the LCFS flux at one of the X-points (diverted) or at
+  the active limiter point (limited), in DD3
+- profiles_1d/psi lies between psi_axis and the LCFS flux
+- profiles_1d/psi_norm is normalised to the LCFS flux
+- global_quantities/q_95 is q at 95% of the LCFS flux, and q_axis is q on axis
+
+When the LCFS flux is not given, the selected boundary is taken as the LCFS.
 
 Codes that write profiles taken from elsewhere (for example from a transport solver)
 fail these checks even though each profile looks reasonable on its own.
@@ -46,15 +63,17 @@ from imas.ids_defs import EMPTY_FLOAT
 RTOL_INTEGRAL = 1e-2  # pressure, f**2
 RTOL_Q = 2e-2  # q vs dphi/dpsi (numerical derivative)
 ATOL_RHO = 5e-3  # rho_tor_norm vs sqrt(phi/phi_boundary)
-RTOL_Q_GLOBAL = 1e-2  # q_95, q_axis
 RTOL_IP = 1e-2  # int j_tor darea vs ip
+RTOL_Q_GLOBAL = 1e-2  # q_95, q_axis
+ATOL_FLUX = 1e-3  # boundary fluxes and psi_norm, relative to |psi_boundary - psi_axis|
+MAX_BOUNDARY_FRACTION = 1 + 1e-3  # psi_boundary relative to the LCFS flux
 RTOL_PSI_2D = 1e-2  # 2D psi at axis / boundary, relative to |psi_boundary - psi_axis|
 RTOL_GEOMETRY_2D = 1e-2  # volume from the 2D map, plus the map's own error
 # Settings of the checks
 IP_MIN = 1e3  # [A] slices with a smaller |ip| are skipped
 ATOL_PSI_NORM_ENDS = 1e-3  # psi_norm within this of 0 / 1 counts as axis / boundary
 PSI_NORM_INTERIOR = (0.05, 0.95)  # range of psi_norm for q vs dphi/dpsi
-MAX_SPACING_Q95 = 0.03  # q_95 is checked only on finer grids around psi_norm = 0.95
+MAX_SPACING_Q95 = 0.03  # q_95 is checked only on finer grids around its surface
 PSI_NORM_2D = (0.3, 0.5, 0.7, 0.9)  # flux surfaces compared with the 2D map
 REFINE_2D = 4  # refinement of the 2D grid for the volume integral
 MAX_2D_SLICES = 20
@@ -153,6 +172,37 @@ def from_axis_to_boundary(psi_norm):
     )
 
 
+def boundary_type(time_slice):
+    """Return boundary/type: 1 (diverted), 0 (limited), or None if not given."""
+    node = time_slice.boundary.type
+    if not filled(node):
+        return None
+    value = int(raw(node))
+    return value if value in (0, 1) else None
+
+
+def separatrix_flux(time_slice, psi_axis, psi_boundary):
+    """Return the poloidal flux of the last closed flux surface, or None:
+    boundary_separatrix/psi (DD3), else derived from boundary/psi_norm, the
+    boundary flux normalised to the separatrix flux (DD4)."""
+    if hasattr(time_slice._obj, "boundary_separatrix"):
+        node = time_slice.boundary_separatrix.psi
+        if filled(node) and valid(raw(node)):
+            return float(raw(node))
+    node = time_slice.boundary.psi_norm
+    if filled(node) and valid(raw(node)) and float(raw(node)) > 0:
+        return psi_axis + (psi_boundary - psi_axis) / float(raw(node))
+    return None
+
+
+def reference_flux(time_slice, psi_axis, psi_boundary):
+    """Return the flux of the last closed flux surface, to which psi_norm and q_95
+    refer: the separatrix (LCFS) flux if known, else psi_boundary (the selected
+    boundary taken as the LCFS)."""
+    psi_separatrix = separatrix_flux(time_slice, psi_axis, psi_boundary)
+    return psi_boundary if psi_separatrix is None else psi_separatrix
+
+
 @validator("equilibrium")
 def validate_pressure_consistency(ids):
     """Validate that profiles_1d/pressure equals the pressure at the edge of the
@@ -234,28 +284,35 @@ def validate_rho_tor_norm_consistency(ids):
 
 @validator("equilibrium")
 def validate_q_global_consistency(ids):
-    """Validate that |global_quantities/q_95| and |q_axis| equal the q profile at
-    psi_norm = 0.95 and on axis in the EQUILIBRIUM IDS (signs are checked in
-    cocos.py)"""
+    """Validate that |global_quantities/q_95| equals |q| at 95% of the flux of the
+    last closed flux surface (the separatrix when diverted) and |q_axis| equals |q|
+    on axis in the EQUILIBRIUM IDS (signs are checked in cocos.py)"""
     for time_slice, _, psi_norm, (q,) in profile_slices(ids, "q"):
         gq = time_slice.global_quantities
+        psi_axis, psi_boundary = float(raw(gq.psi_axis)), float(raw(gq.psi_boundary))
+        reference = reference_flux(time_slice, psi_axis, psi_boundary)
+        # the 95% surface in psi_norm normalised to psi_boundary
+        level = 0.95 * (reference - psi_axis) / (psi_boundary - psi_axis)
         values = raw(psi_norm)
-        i = int(np.clip(np.searchsorted(values, 0.95), 1, len(values) - 1))
+        i = int(np.clip(np.searchsorted(values, level), 1, len(values) - 1))
         if (
             filled(gq.q_95)
             and valid(raw(gq.q_95))
-            and values[0] <= 0.95 <= values[-1]
+            and values[0] <= level <= values[-1]
             and values[i] - values[i - 1] <= MAX_SPACING_Q95
         ):
-            expected = np.abs(np.interp(0.95, psi_norm, q))
+            expected = np.abs(np.interp(level, psi_norm, q))
             curvature = profile_curvature(raw(q), values)
-            q_second = np.interp(0.95, values[1:-1], curvature)
-            truncation = abs(q_second) * (0.95 - values[i - 1]) * (values[i] - 0.95) / 2
+            q_second = np.interp(level, values[1:-1], curvature)
+            truncation = (
+                abs(q_second) * (level - values[i - 1]) * (values[i] - level) / 2
+            )
             assert Approx(
                 np.abs(gq.q_95), expected, rtol=RTOL_Q_GLOBAL, atol=truncation
             ), (
                 f"|q_95| = {abs(float(raw(gq.q_95))):.4g} "
-                f"but |q(psi_norm=0.95)| = {float(raw(expected)):.4g}"
+                f"but |q| at 95% of the separatrix (or boundary) flux = "
+                f"{float(raw(expected)):.4g}"
             )
         if (
             filled(gq.q_axis)
@@ -298,15 +355,68 @@ def validate_j_tor_ip_consistency(ids):
 @validator("equilibrium")
 def validate_psi_range_consistency(ids):
     """Validate that profiles_1d/psi lies between global_quantities/psi_axis and
-    psi_boundary, so that both use the same flux (same offset, factor 2 pi), in
-    the EQUILIBRIUM IDS"""
-    for _, psi, psi_norm, _ in profile_slices(ids):
+    the flux of the last closed flux surface, so that both use the same flux (same
+    offset, factor 2 pi), in the EQUILIBRIUM IDS"""
+    for time_slice, psi, psi_norm, _ in profile_slices(ids):
+        gq = time_slice.global_quantities
+        psi_axis, psi_boundary = float(raw(gq.psi_axis)), float(raw(gq.psi_boundary))
+        reference = reference_flux(time_slice, psi_axis, psi_boundary)
+        top = max(1.0, (reference - psi_axis) / (psi_boundary - psi_axis))
         low, high = float(np.min(raw(psi_norm))), float(np.max(raw(psi_norm)))
         assert Approx(
-            np.clip(psi_norm, -ATOL_PSI_NORM_ENDS, 1 + ATOL_PSI_NORM_ENDS), psi_norm
+            np.clip(psi_norm, -ATOL_PSI_NORM_ENDS, top + ATOL_PSI_NORM_ENDS), psi_norm
         ), (
-            f"profiles_1d/psi spans psi_norm = {low:.4g}..{high:.4g}, "
-            "outside psi_axis..psi_boundary"
+            f"profiles_1d/psi spans psi_norm = {low:.4g}..{high:.4g} of psi_boundary, "
+            f"outside psi_axis..LCFS ({top:.4g})"
+        )
+
+
+@validator("equilibrium")
+def validate_boundary_flux_consistency(ids):
+    """Validate the fluxes defining the plasma boundary in the EQUILIBRIUM IDS:
+    boundary/psi equals global_quantities/psi_boundary, and psi_boundary lies
+    inside or on the last closed flux surface, at the fraction of its flux given by
+    boundary/psi_norm"""
+    for time_slice, psi_axis, psi_boundary in equilibrium_slices(ids):
+        gq, boundary = time_slice.global_quantities, time_slice.boundary
+        atol = ATOL_FLUX * abs(psi_boundary - psi_axis)
+        if filled(boundary.psi) and valid(raw(boundary.psi)):
+            assert Approx(
+                boundary.psi, gq.psi_boundary, rtol=0, atol=atol
+            ), "boundary/psi differs from global_quantities/psi_boundary"
+        has_psi_norm = filled(boundary.psi_norm) and valid(raw(boundary.psi_norm))
+        if hasattr(time_slice._obj, "boundary_separatrix") and filled(
+            time_slice.boundary_separatrix.psi
+        ):
+            separatrix = time_slice.boundary_separatrix.psi
+            fraction = (gq.psi_boundary - gq.psi_axis) / (separatrix - gq.psi_axis)
+        elif has_psi_norm:
+            fraction = boundary.psi_norm
+        else:
+            continue
+        value = float(raw(fraction))
+        assert (
+            fraction <= MAX_BOUNDARY_FRACTION
+        ), f"psi_boundary is at {value:.4g} of the LCFS flux, outside the LCFS"
+        if has_psi_norm:
+            assert Approx(
+                boundary.psi_norm, fraction, rtol=0, atol=ATOL_FLUX
+            ), f"boundary/psi_norm differs from the boundary flux fraction {value:.4g}"
+
+
+@validator("equilibrium")
+def validate_psi_norm_consistency(ids):
+    """Validate that profiles_1d/psi_norm is profiles_1d/psi normalised to the flux
+    of the last closed flux surface in the EQUILIBRIUM IDS"""
+    for time_slice, psi, _, (psi_norm,) in profile_slices(ids, "psi_norm"):
+        gq = time_slice.global_quantities
+        psi_axis, psi_boundary = float(raw(gq.psi_axis)), float(raw(gq.psi_boundary))
+        reference = reference_flux(time_slice, psi_axis, psi_boundary)
+        expected = (psi - psi_axis) / (reference - psi_axis)
+        last = float(raw(expected)[-1])
+        assert Approx(psi_norm, expected, rtol=0, atol=ATOL_FLUX), (
+            f"profiles_1d/psi_norm is not normalised to the last closed flux surface "
+            f"(it would end at {last:.4g})"
         )
 
 
@@ -409,8 +519,9 @@ def sampled(slices):
 @validator("equilibrium")
 def validate_psi_2d_consistency(ids):
     """Validate that the 2D psi map equals global_quantities/psi_axis at the
-    magnetic axis and psi_boundary on the boundary outline in the EQUILIBRIUM
-    IDS"""
+    magnetic axis, psi_boundary on the boundary outline and, in DD3, the separatrix
+    flux at the X-point (diverted) or psi_boundary at the active limiter point
+    (limited) in the EQUILIBRIUM IDS"""
     candidates = [
         (time_slice, psi_axis, psi_boundary, grid)
         for time_slice, psi_axis, psi_boundary in equilibrium_slices(ids)
@@ -448,6 +559,41 @@ def validate_psi_2d_consistency(ids):
             assert Approx(
                 gq.psi_boundary, on_boundary, rtol=0, atol=atol
             ), f"2D psi on the outline is off psi_boundary by {error:.1%} of range"
+        # the point that defines the LCFS (DD3 only): an X-point (diverted; the
+        # array has no prescribed order, so the closest one counts) or the active
+        # limiter point (limited)
+        kind = boundary_type(time_slice)
+        if kind is None or not hasattr(time_slice._obj, "boundary_separatrix"):
+            continue
+        separatrix = time_slice.boundary_separatrix
+        lcfs = separatrix.psi if filled(separatrix.psi) else gq.psi_boundary
+        if kind == 1:
+            points, name = (
+                list(separatrix.x_point) or list(time_slice.boundary.x_point),
+                "X-point",
+            )
+        else:
+            point = separatrix.active_limiter_point
+            if not filled(point.r, point.z):
+                point = time_slice.boundary.active_limiter_point
+            points, name = [point], "active limiter point"
+        at_points = []
+        for point in points:
+            if not filled(point.r, point.z):
+                continue
+            rp, zp = raw(point.r), raw(point.z)
+            if covers(r, z, rp, zp) and np.isfinite(
+                interpolate_2d(r, z, psi_values, rp, zp)
+            ):
+                at_points.append(interpolate_2d(r, z, psi, rp, zp))
+        if not at_points:
+            continue
+        lcfs_value = float(raw(lcfs))
+        at_point = min(at_points, key=lambda v: abs(float(raw(v)) - lcfs_value))
+        error = abs(float(raw(at_point)) - lcfs_value) / span
+        assert Approx(
+            lcfs, at_point, rtol=0, atol=atol
+        ), f"2D psi at the {name} is off the LCFS flux by {error:.1%} of range"
 
 
 @validator("equilibrium")

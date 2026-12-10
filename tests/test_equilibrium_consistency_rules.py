@@ -104,11 +104,15 @@ def make_equilibrium(dd_version, n=101, nr=65, nz=129):
     return eq
 
 
-def run_rules(tmp_path, dd_version, eq):
+def run_rules(tmp_path, dd_version, eq, rulesets=()):
+    """Run the equilibrium consistency rules."""
     uri = f"{tmp_path}/equilibrium.nc"
     with imas.DBEntry(uri, "w", dd_version=dd_version) as dbentry:
         dbentry.put(eq)
-    options = ValidateOptions(rule_filter=RuleFilter(name=["equilibrium_consistency"]))
+    options = ValidateOptions(
+        rulesets=list(rulesets),
+        rule_filter=RuleFilter(name=["equilibrium_consistency"]),
+    )
     with pytest.MonkeyPatch.context() as mp:
         mp.setenv("IMAS_VERSION", dd_version)
         results = validate(uri, validate_options=options).results
@@ -522,3 +526,121 @@ def test_q_95_nan_is_skipped_and_sign_is_ignored(tmp_path):
     results = run_rules(tmp_path, DD3, eq)
     assert "validate_q_global_consistency" in rule_names(results)
     assert rule_names(results, success=False) == set()
+
+
+def boundary_at(eq, dd_version, fraction, kind=1):
+    """Take the selected boundary at ``fraction`` of the flux of the last closed
+    flux surface (LCFS), diverted (kind 1) or limited (kind 0), with q_95 at 95% of
+    the LCFS flux. In DD3 the LCFS is given by boundary_separatrix, with an X-point
+    or active limiter point on it."""
+    ts = eq.time_slice[0]
+    gq, p1 = ts.global_quantities, ts.profiles_1d
+    psi_axis, psi_boundary = float(gq.psi_axis), float(gq.psi_boundary)
+    x = (p1.psi.value - psi_axis) / (psi_boundary - psi_axis)
+    ts.boundary.type = kind
+    ts.boundary.psi = psi_boundary
+    ts.boundary.psi_norm = fraction
+    # the analytic map reaches the LCFS flux below the axis at this Z
+    z_lcfs = -KAPPA * A / np.sqrt(fraction)
+    if dd_version == DD3:
+        ts.boundary_separatrix.type = kind
+        ts.boundary_separatrix.psi = psi_axis + (psi_boundary - psi_axis) / fraction
+        if kind == 1:
+            ts.boundary_separatrix.x_point.resize(1)
+            ts.boundary_separatrix.x_point[0].r = R0
+            ts.boundary_separatrix.x_point[0].z = z_lcfs
+        else:
+            ts.boundary_separatrix.active_limiter_point.r = R0
+            ts.boundary_separatrix.active_limiter_point.z = z_lcfs
+    gq.q_95 = np.interp(0.95 / fraction, x, p1.q.value)
+    return eq
+
+
+FLUX_RULES = {"validate_boundary_flux_consistency", "validate_psi_norm_consistency"}
+
+
+@pytest.mark.parametrize("dd_version", [DD3, DD4])
+@pytest.mark.parametrize("kind", [1, 0])
+def test_boundary_inside_the_lcfs(tmp_path, dd_version, kind):
+    eq = boundary_at(make_equilibrium(dd_version), dd_version, 0.99, kind)
+    p1 = eq.time_slice[0].profiles_1d
+    p1.psi_norm = 0.99 * np.linspace(0, 1, len(p1.psi))  # normalised to the LCFS
+    results = run_rules(tmp_path, dd_version, eq)
+    assert FLUX_RULES <= rule_names(results)
+    assert rule_names(results, success=False) == set()
+
+
+@pytest.mark.parametrize("dd_version", [DD3, DD4])
+@pytest.mark.parametrize("kind", [1, 0])
+def test_q_95_normalised_to_the_boundary_fails(tmp_path, dd_version, kind):
+    eq = boundary_at(make_equilibrium(dd_version), dd_version, 0.95, kind)
+    p1 = eq.time_slice[0].profiles_1d
+    eq.time_slice[0].global_quantities.q_95 = np.interp(
+        0.95, np.linspace(0, 1, len(p1.q)), p1.q.value
+    )
+    results = run_rules(tmp_path, dd_version, eq)
+    assert rule_names(results, success=False) == {"validate_q_global_consistency"}
+
+
+@pytest.mark.parametrize("dd_version", [DD3, DD4])
+@pytest.mark.parametrize("kind", [1, 0])
+def test_psi_norm_ending_at_one_inside_the_lcfs(tmp_path, dd_version, kind):
+    eq = boundary_at(make_equilibrium(dd_version), dd_version, 0.99, kind)
+    p1 = eq.time_slice[0].profiles_1d
+    p1.psi_norm = np.linspace(0, 1, len(p1.psi))  # normalised to the boundary
+    results = run_rules(tmp_path, dd_version, eq)
+    assert rule_names(results, success=False) == {"validate_psi_norm_consistency"}
+
+
+@pytest.mark.parametrize("dd_version", [DD3, DD4])
+@pytest.mark.parametrize("change", ["boundary_psi", "fraction"])
+def test_inconsistent_boundary_flux(tmp_path, dd_version, change):
+    eq = boundary_at(make_equilibrium(dd_version), dd_version, 0.99)
+    ts = eq.time_slice[0]
+    if change == "boundary_psi":
+        ts.boundary.psi = float(ts.boundary.psi) + 0.1
+    elif dd_version == DD3:
+        ts.boundary.psi_norm = 0.9  # disagrees with boundary_separatrix/psi
+    else:
+        ts.boundary.psi_norm = 1.05  # boundary outside the LCFS
+        ts.global_quantities.q_95 = 0  # unchecked here
+    results = run_rules(tmp_path, dd_version, eq)
+    assert "validate_boundary_flux_consistency" in rule_names(results, success=False)
+
+
+@pytest.mark.parametrize("kind", [1, 0])
+def test_2d_psi_at_the_x_point_or_limiter_point(tmp_path, kind):
+    eq = boundary_at(make_equilibrium(DD3), DD3, 0.99, kind)
+    separatrix = eq.time_slice[0].boundary_separatrix
+    point = separatrix.x_point[0] if kind == 1 else separatrix.active_limiter_point
+    results = run_rules(tmp_path, DD3, eq)
+    assert rule_names(results, success=False) == set()
+    point.z = 0.5 * float(point.z)  # inside the plasma: psi differs
+    results = run_rules(tmp_path, DD3, eq)
+    assert rule_names(results, success=False) == {"validate_psi_2d_consistency"}
+
+
+def test_secondary_x_point_listed_first(tmp_path):
+    eq = boundary_at(make_equilibrium(DD3), DD3, 0.99)
+    x_points = eq.time_slice[0].boundary_separatrix.x_point
+    primary_z = float(x_points[0].z)
+    x_points.resize(2)
+    x_points[1].r, x_points[1].z = R0, primary_z
+    x_points[0].r, x_points[0].z = R0, -1.1 * primary_z  # upper, on another surface
+    assert rule_names(run_rules(tmp_path, DD3, eq), success=False) == set()
+
+
+@pytest.mark.parametrize("extent, fails", [(1 / 0.99, False), (1.05, True)])
+def test_profiles_up_to_the_lcfs(tmp_path, extent, fails):
+    # profiles_1d/psi may extend past the selected boundary, up to the LCFS
+    eq = boundary_at(make_equilibrium(DD3), DD3, 0.99)
+    ts = eq.time_slice[0]
+    gq = ts.global_quantities
+    span = float(gq.psi_boundary) - float(gq.psi_axis)
+    gq.psi_boundary = float(gq.psi_axis) + span / extent
+    ts.boundary.psi = float(gq.psi_boundary)
+    ts.boundary_separatrix.psi = float(gq.psi_axis) + span / 0.99 / extent
+    results = run_rules(tmp_path, DD3, eq)
+    failed = rule_names(results, False)
+    assert ("validate_psi_range_consistency" in failed) == fails
+    assert "validate_boundary_flux_consistency" not in failed

@@ -32,10 +32,12 @@ New rules
 - ``generic/equilibrium_consistency.py``: consistency of the ``equilibrium``
   profiles with each other and with the 2D equilibrium: pressure and f against
   the integrals of dpressure_dpsi and f_df_dpsi, q against dphi/dpsi,
-  rho_tor_norm against phi, q_95 and q_axis against the q profile, the
-  integrated toroidal current density against ip, profiles_1d/psi against
-  psi_axis and psi_boundary, and psi_axis, psi_boundary and volume against the
-  2D psi map.
+  rho_tor_norm against phi, the integrated toroidal current density against
+  ip, and psi_axis, psi_boundary and volume against the 2D psi map; the fluxes
+  defining the boundary (boundary/psi, psi_boundary inside the last closed flux
+  surface given by boundary_separatrix/psi or boundary/psi_norm, the 2D map at
+  an X-point or the active limiter point), and profiles_1d/psi, profiles_1d/psi_norm,
+  q_95 and q_axis against that surface (q_95 at 95% of its flux).
 - ``generic/ggd.py``: consistency of GGD grids and quantities (grid and subset
   identifiers and indices, coordinate types, number of elements per subset,
   time modes) for the IDSs that use GGD.
